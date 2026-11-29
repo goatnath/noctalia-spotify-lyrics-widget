@@ -1,193 +1,100 @@
 --!nonstrict
--- Lyrics panel: 3-line synced view (prev / current / next).
--- Anchored to the bar widget so it feels like part of the media controls.
+local statePath = noctalia.expandPath("~/.cache/noctalia/lyrics/current.json")
+local isOpen = false
 
-local BASE_WIDTH = 460
-local currentPanelWidth = 460
-local lastClock = os.clock()
-
-local function charUnits(char)
-  if char == " " or char == "\t" then return 0.35 end
-  local byte = char:byte(1) or 0
-  if byte < 0x80 then
-    if char:match("[%.,:;!'|ilI%-%(%)]") then return 0.38 end
-    if char:match("[MW@#%%&]") then return 0.85 end
-    return 0.58
-  end
-  return 1
+local function mediaButton(player, action, glyph, label, primary)
+  return ui.button({
+    glyph = glyph, tooltip = noctalia.tr(label), variant = primary and "primary" or "ghost",
+    enabled = player ~= nil, onClick = function()
+      if player then noctalia.runAsync({ "playerctl", "--player=" .. player, action }) end
+    end,
+  })
 end
 
-local function toChars(text)
-  local chars = {}
-  local i = 1
-  while i <= #text do
-    local byte = text:byte(i)
-    local length = 1
-    if byte >= 0xF0 then length = 4
-    elseif byte >= 0xE0 then length = 3
-    elseif byte >= 0xC0 then length = 2 end
-    chars[#chars + 1] = text:sub(i, i + length - 1)
-    i = i + length
-  end
-  return chars
+local function volumeButton(action, glyph, label)
+  return ui.button({
+    glyph = glyph, tooltip = noctalia.tr(label), variant = "ghost",
+    onClick = function() noctalia.runAsync({ "noctalia", "msg", action }) end,
+  })
 end
 
-local function getLineWidth(text, fontSize)
-  if not text or text == "" then return 0 end
-  local units = 0
-  for _, char in ipairs(toChars(text)) do
-    units = units + charUnits(char)
+local function render(snapshot)
+  local state = nil
+  if type(snapshot) == "string" and snapshot ~= "" then
+    local ok, decoded = pcall(noctalia.json.decode, snapshot)
+    if ok and type(decoded) == "table" then state = decoded end
   end
-  local charWidth = fontSize * 0.6
-  return units * charWidth
-end
-
-local function truncateText(text, fontSize, maxWidth)
-  local chars = toChars(text or "")
-  local units = 0
-  local charW = fontSize * 0.6
-  local maxU = maxWidth / charW
-  
-  local last = 0
-  for i, char in ipairs(chars) do
-    local u = charUnits(char)
-    if units + u > maxU + 0.01 then break end
-    units = units + u
-    last = i
-  end
-  
-  local res = ""
-  for i = 1, last do res = res .. chars[i] end
-  return res
-end
-
-local function readState()
-  local content = noctalia.readFile("~/.cache/noctalia/lyrics/current.json")
-  if not content then return nil end
-  local state, _ = noctalia.json.decode(content)
-  return state
-end
-
-local function render(state)
-  -- No music
-  if not state or state.status == "Stopped" or state.status == "" then
-    panel.render(ui.column({ flexGrow = 1, gap = 8, align = "stretch", justify = "center", padding = 16, minWidth = currentPanelWidth }, {
-      ui.row({ justify = "center" }, { ui.glyph({ name = "music", size = 28, color = "on_surface/0.2" }) }),
-      ui.label({ text = "No music playing", fontSize = 14, fontWeight = "medium", color = "on_surface/0.25", textAlign = "center" }),
-    }))
-    return
-  end
-
-  -- Paused
-  if state.status == "Paused" then
-    panel.render(ui.column({ flexGrow = 1, gap = 6, align = "stretch", justify = "center", padding = 16, minWidth = currentPanelWidth }, {
-      ui.row({ gap = 6, justify = "center", align = "center" }, {
-        ui.glyph({ name = "player-pause", size = 16, color = "on_surface/0.3" }),
-        ui.label({
-          text = truncateText((state.title or "Paused") .. " — " .. (state.artist or ""), 12, currentPanelWidth - 32),
-          fontSize = 12,
-          fontWeight = "medium",
-          color = "on_surface/0.4",
-          textAlign = "center",
-          wrap = false,
-        }),
-      }),
-      ui.label({
-        text = truncateText(state.current or "Paused", 18, currentPanelWidth - 32),
-        fontSize = 18,
-        fontWeight = "bold",
-        color = "on_surface/0.6",
-        textAlign = "center",
-        wrap = false,
-      }),
-    }))
-    return
-  end
-
-  -- ── Playing ──
-
   local rows = {}
+  local player = nil
+  local playing = state ~= nil and state.status == "Playing"
+  if playing or (state and state.status == "Paused") then
+    -- Older daemons still supply lyrics. Only a named player can receive transport commands.
+    if type(state.player) == "string" and state.player:match("^[%w_.%-]+$") then player = state.player end
+    local header = {}
+    local titleWidth = 390
+    if state.art_path and state.art_path ~= "" then
+      titleWidth = 318
+      table.insert(header, ui.image({ path = state.art_path, width = 62, height = 62, radius = 8, fit = "cover" }))
+    end
+    local details = { ui.label({ text = state.title or "", fontSize = 19, fontWeight = "bold", maxWidth = titleWidth, maxLines = 1 }) }
+    if state.artist and state.artist ~= "" then
+      table.insert(details, ui.label({ text = state.artist, fontSize = 14, color = "on_surface_variant", maxLines = 1 }))
+    end
+    table.insert(header, ui.column({ gap = 3, flexGrow = 1 }, details))
+    table.insert(rows, ui.row({ gap = 14, align = "center" }, header))
 
-  -- Track header
-  if state.title and state.artist then
-    table.insert(rows, ui.column({ gap = 4, align = "stretch" }, {
-      ui.row({ justify = "center" }, { ui.glyph({ name = "music", size = 14, color = "primary/0.7" }) }),
-      ui.label({
-        text = truncateText(state.title .. " • " .. state.artist, 12, currentPanelWidth - 32),
-        fontSize = 12,
-        fontWeight = "medium",
-        color = "primary/0.7",
-        textAlign = "center",
-        wrap = false,
-      }),
+    local lines = {}
+    if state.prev and state.prev ~= "" then
+      table.insert(lines, ui.label({ text = state.prev, fontSize = 14, color = "on_surface_variant", maxLines = 1 }))
+    end
+    local current = state.current
+    if not current or current == "" or current == "..." then
+      current = noctalia.tr(playing and "waiting_for_lyrics" or "paused")
+    end
+    table.insert(lines, ui.row({ gap = 10, align = "stretch" }, {
+      ui.box({ width = 2, fill = "primary", radius = 1 }),
+      ui.label({ text = current, fontSize = 19, fontWeight = "medium", color = "primary", maxWidth = 378, maxLines = 2 }),
     }))
-    table.insert(rows, ui.box({ height = 1, fill = "on_surface/0.06" }))
-  end
-
-  -- Previous line (faded)
-  local prevText = state.prev or ""
-  if prevText ~= "" then
-    table.insert(rows, ui.label({
-      text = truncateText(prevText, 14, currentPanelWidth - 32),
-      fontSize = 14,
-      fontWeight = "medium",
-      color = "on_surface/0.4",
-      wrap = false,
-      textAlign = "center",
-    }))
+    if state.next and state.next ~= "" then
+      table.insert(lines, ui.label({ text = state.next, fontSize = 14, color = "on_surface_variant", maxLines = 1 }))
+    end
+    table.insert(rows, ui.column({ gap = 4, flexGrow = 1, align = "stretch", justify = "center" }, lines))
   else
-    table.insert(rows, ui.box({ height = 16 }))
+    table.insert(rows, ui.column({ flexGrow = 1, align = "center", justify = "center", gap = 6 }, {
+      ui.glyph({ name = "music", size = 28, color = "on_surface_variant" }),
+      ui.label({ text = noctalia.tr("no_music"), fontSize = 16 }),
+    }))
   end
 
-  -- Current line (bold, prominent)
-  table.insert(rows, ui.label({
-    text = truncateText(state.current or "...", 18, currentPanelWidth - 32),
-    fontSize = 18,
-    fontWeight = "bold",
-    color = "on_surface/0.95",
-    wrap = false,
-    textAlign = "center",
+  local transport
+  if not player and (playing or (state and state.status == "Paused")) then
+    transport = ui.label({ text = noctalia.tr("update_daemon"), fontSize = 12, maxWidth = 240, maxLines = 2, color = "on_surface_variant" })
+  else
+    transport = ui.row({ gap = 4 }, {
+      mediaButton(player, "previous", "player-skip-back", "previous_track"),
+      mediaButton(player, "play-pause", playing and "player-pause" or "player-play", playing and "pause" or "play", true),
+      mediaButton(player, "next", "player-skip-forward", "next_track"),
+    })
+  end
+  table.insert(rows, ui.row({ justify = "space_between", align = "center" }, {
+    transport,
+    ui.row({ gap = 2 }, {
+      volumeButton("volume-down", "volume-2", "volume_down"),
+      volumeButton("volume-up", "volume", "volume_up"),
+    }),
   }))
-
-  -- Next line (faded)
-  local nextText = state.next or ""
-  if nextText ~= "" then
-    table.insert(rows, ui.label({
-      text = truncateText(nextText, 14, currentPanelWidth - 32),
-      fontSize = 14,
-      fontWeight = "medium",
-      color = "on_surface/0.4",
-      wrap = false,
-      textAlign = "center",
-    }))
-  else
-    table.insert(rows, ui.box({ height = 16 }))
-  end
-
-  panel.render(ui.column({ flexGrow = 1, gap = 8, align = "stretch", justify = "center", padding = 16, minWidth = currentPanelWidth }, rows))
+  panel.render(ui.column({ padding = 16, gap = 8, align = "stretch", flexGrow = 1 }, rows))
 end
 
-function update()
-  noctalia.setUpdateInterval(33)
-  
-  local now = os.clock()
-  local delta = lastClock > 0 and now - lastClock or 0
-  lastClock = now
-  
-  local state = readState()
-  local targetWidth = BASE_WIDTH
-  
-  if state and state.status == "Playing" then
-    local titleText = (state.title or "") .. " • " .. (state.artist or "")
-    targetWidth = math.max(targetWidth, getLineWidth(titleText, 12))
-    targetWidth = math.max(targetWidth, getLineWidth(state.prev or "", 14))
-    targetWidth = math.max(targetWidth, getLineWidth(state.current or "...", 18))
-    targetWidth = math.max(targetWidth, getLineWidth(state.next or "", 14))
-    targetWidth = math.max(targetWidth, getLineWidth(state.next_next or "", 14))
-    targetWidth = targetWidth + 32 -- Add padding
-  end
-  
-  currentPanelWidth = currentPanelWidth + (targetWidth - currentPanelWidth) * math.min(1, delta * 6)
-  
-  render(state)
+noctalia.state.watch("lyricsSnapshot", function(snapshot)
+  if isOpen then render(snapshot) end
+end)
+
+function onOpen()
+  isOpen = true
+  render(noctalia.readFile(statePath))
+end
+
+function onClose()
+  isOpen = false
 end

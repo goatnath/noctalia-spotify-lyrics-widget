@@ -19,5 +19,7 @@ jobs:
           python-version: "3.12"
       - name: Validate Python Daemon
         run: python -m py_compile spotify_lyrics_daemon.py
+      - name: Test player selection and lyrics snapshots
+        run: python -m unittest discover -s tests
       - name: Validate JSON Translations
         run: python -m json.tool translations/en.json > /dev/null
