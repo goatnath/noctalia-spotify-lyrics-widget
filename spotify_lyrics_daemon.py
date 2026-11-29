@@ -5,6 +5,7 @@ import subprocess
 import threading
 import syncedlyrics
 from pathlib import Path
+from urllib.parse import unquote, urlsplit
 
 # Config
 CACHE_DIR = Path.home() / ".cache" / "noctalia" / "lyrics"
@@ -103,26 +104,33 @@ class SpotifyLyricsDaemon:
                 return None
             
             # Prioritize Spotify
-            player_name = "spotify" if "spotify" in players else players[0]
+            player_name = next((name for name in players if name.split(".")[0] == "spotify"), players[0])
             
-            # Query all metadata in ONE execution using custom delimiters to eliminate subprocess latency
+            # Keep the exact MPRIS instance alongside its metadata for panel actions.
             output = subprocess.check_output([
-                "playerctl", "-p", player_name, "metadata", 
-                "--format", "{{status}}|||{{position}}|||{{title}}|||{{artist}}"
-            ], stderr=subprocess.DEVNULL).decode("utf-8").strip()
-            
-            parts = output.split("|||")
-            if len(parts) >= 4:
-                status, pos_us, title, artist = parts[0], parts[1], parts[2], parts[3]
-                
+                "playerctl", "-p", player_name, "metadata", "--format",
+                "{{playerInstance}}\x1f{{status}}\x1f{{position}}\x1f{{title}}\x1f{{artist}}\x1f{{mpris:artUrl}}",
+            ], stderr=subprocess.DEVNULL).decode("utf-8").rstrip("\r\n")
+            fields = output.split("\x1f", 5)
+            if len(fields) == 6:
+                instance, status, pos_raw, title, artist, art_url = fields
                 # Position is in microseconds (us), convert to milliseconds (ms)
-                position_ms = int(int(pos_us) / 1000)
+                try:
+                    position_ms = int(pos_raw or 0) // 1000
+                except ValueError:
+                    position_ms = 0
+
+                art_path = ""
+                if art_url.startswith(("file:///", "file://localhost/")):
+                    art_path = unquote(urlsplit(art_url).path)
                 
                 return {
+                    "player": instance,
                     "status": status,
                     "position_ms": position_ms,
                     "title": title,
-                    "artist": artist
+                    "artist": artist,
+                    "art_path": art_path,
                 }
         except Exception:
             pass
@@ -167,6 +175,8 @@ class SpotifyLyricsDaemon:
             next_next = lyrics_lines[active_idx + 2]["text"] if active_idx >= 0 and active_idx + 2 < len(lyrics_lines) else ""
             
             state = {
+                "player": player["player"],
+                "art_path": player["art_path"],
                 "status": player["status"],
                 "title": title,
                 "artist": artist,

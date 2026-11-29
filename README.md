@@ -9,7 +9,7 @@
 https://github.com/user-attachments/assets/bae5a16c-3220-4033-aebd-21d9d99d6e0e
 
 
-A seamless, time-synced scrolling lyrics panel for the Noctalia desktop shell. It integrates directly into your Noctalia bar and displays a beautifully formatted, auto-scrolling lyrics card when you click the `♫` icon.
+A seamless, time-synced scrolling lyrics panel for the Noctalia desktop shell. It integrates directly into your Noctalia bar and displays a beautifully formatted, auto-scrolling lyrics card when you click the track title or the optional `♫` icon.
 
 ## Why it's great
 * **Zero Configuration:** No Spotify `sp_dc` cookies, API keys, or web scraping required! It pulls lyrics from public databases like LRCLIB and NetEase automatically.
@@ -17,6 +17,8 @@ A seamless, time-synced scrolling lyrics panel for the Noctalia desktop shell. I
 * **Native Shell Integration:** Doesn't feel like a clunky third-party app. It uses Noctalia's native declarative UI framework for buttery smooth, theme-aware rendering.
 
 ## Installation
+
+Use Noctalia plugin API 24 or later. The `noctalia` and `playerctl` commands must be on PATH.
 
 You can install everything with a single copy-paste command. Simply run the following block in your terminal. It will clone the repository to your Downloads folder and set up everything automatically:
 
@@ -58,16 +60,30 @@ systemctl --user enable --now noctalia-lyrics.service
 
 # 3. Enable the Noctalia Plugin
 mkdir -p ~/.local/share/noctalia/plugins/spotify-lyrics
-cp *.luau plugin.toml thumbnail.webp ~/.local/share/noctalia/plugins/spotify-lyrics/ 2>/dev/null || true
-cp -r translations ~/.local/share/noctalia/plugins/spotify-lyrics/ 2>/dev/null || true
-noctalia msg plugins enable noctalia/spotify-lyrics
-# 4. Update the Layout
-if [ -f ~/.local/state/noctalia/settings.toml ]; then
-    sed -i 's/"media"/"media", "lyrics"/g' ~/.local/state/noctalia/settings.toml
-    echo "Added lyrics widget to settings.toml."
-else
-    echo "Please manually add the 'lyrics' widget to your bar's layout in settings.toml."
-fi
+cp *.luau plugin.toml thumbnail.webp ~/.local/share/noctalia/plugins/spotify-lyrics/
+cp -r translations ~/.local/share/noctalia/plugins/spotify-lyrics/
+noctalia msg plugins enable goatnath/spotify-lyrics
+systemctl --user restart noctalia-lyrics.service
 ```
 
-That's it! Play a song on Spotify (or any MPRIS player) and a `♫` icon will appear in your bar. Click it to view the synced lyrics.
+## Open from the media widget
+
+Add these settings to `~/.config/noctalia/config.toml` for a title-only media widget. The title scrolls on hover. Left-click opens lyrics and middle-click opens Noctalia's media controls.
+
+```toml
+[widget.media]
+type = "media"
+hide_artist = true
+hide_when_no_media = true
+min_length = 0
+max_length = 330
+title_scroll = "on_hover"
+
+[widget.media.actions]
+left = "panel-toggle goatnath/spotify-lyrics:lyrics-panel"
+middle = "panel-toggle control-center media"
+```
+
+Keep `media` in the bar layout. The separate lyrics icon is optional. You can also open the panel with `noctalia msg panel-toggle goatnath/spotify-lyrics:lyrics-panel`.
+
+Previous, play/pause and next control the player named by the lyrics daemon. The volume buttons adjust the desktop output. When upgrading, copy the updated daemon to the path in your service and restart it to enable transport controls.
